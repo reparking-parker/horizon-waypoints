@@ -1,4 +1,5 @@
 @echo off
+rem Minecraft Java 26.4.1 via Horizon Launcher 0.2.139. Use Horizon build tags for installs.
 rem Horizon without the launcher window, set up for a slow laptop.
 rem Put this next to horizon-launcher.exe (or install the launcher from playhorizon.dev) and
 rem double-click it, every time.
@@ -22,11 +23,12 @@ if not exist "%L%" (
 
 if not exist horizon-setup-done.txt (
   echo First run: setting up. The "prepare" step is slow on this laptop, let it finish.
-  "%L%" settings opening-animation off
+  echo Run Minecraft Java Edition 26.4.1 once in the official launcher to provide its files.
   "%L%" settings while-playing hide
   "%L%" settings install-new-versions off
   echo Sign in: a browser opens, type in the code shown here.
   "%L%" account sign-in || goto failed
+  "%L%" settings prune-old-versions off >nul 2>nul
   "%L%" install latest || goto failed
   "%L%" prepare || "%L%" prepare --download || goto failed
   echo done > horizon-setup-done.txt
@@ -62,8 +64,7 @@ if defined OLDLAUNCHER (
 rem The Waypoints mod, once: the first run after it is in the mods list.
 if not exist horizon-waypoints-installed.txt if not defined NOBUILD (
   echo.
-  echo  The Waypoints mod is not installed yet. It needs a build of the game on this computer:
-  echo  the first one downloads Rust ^(about 450 MB^) and can take 30 minutes or more here.
+  echo  Waypoints needs a native mod build. The first build may download Rust and the SDK.
   choice /c YN /n /m "Install it now? Press Y or N: "
   if not errorlevel 2 call :waypoints_install
 )
@@ -72,7 +73,8 @@ if not exist horizon-waypoints-installed.txt if not defined NOBUILD (
 set "HVER="
 cls
 echo.
-echo  ==================== Horizon ====================
+echo  ================ Horizon for Java 26.4.1 ================
+echo  Select 2, then 2 for the newest build.
 echo    1. Play
 echo    2. Switch Horizon version
 echo    3. Mods ^(Waypoints^)
@@ -103,7 +105,7 @@ rem ---------------------------------------------------------------- versions
 echo.
 echo  Horizon version
 echo    1. Play a version I already have ^(this time only, without rebuilding the mods^)
-echo    2. Download the newest version and switch to it
+echo    2. Switch to the newest compatible Horizon build ^(Java 26.4.1^)
 echo    3. Download a specific version and switch to it
 echo    B. Back
 choice /c 123B /n /m "Press a key: "
@@ -121,10 +123,10 @@ set /p "HVER=Type one to play it, or just press Enter for the * one: "
 goto play
 
 :newest
-rem Ask the launcher which version is newest (the first one that is not a pre-release).
-for /f "usebackq delims=" %%t in (`powershell -NoProfile -Command "((& '%L%' versions --json | Out-String) | ConvertFrom-Json) | Where-Object { -not $_.prerelease } | Select-Object -First 1 -ExpandProperty tag"`) do set "HVER=%%t"
+rem The launcher marks the current supported Nightly as a release in its catalog.
+for /f "usebackq delims=" %%t in (`powershell -NoProfile -Command "((& $env:L versions --json | Out-String) | ConvertFrom-Json) | Where-Object { -not $_.prerelease -and $_.available_here -ne $false } | Select-Object -First 1 -ExpandProperty tag"`) do set "HVER=%%t"
 if not defined HVER (
-  echo Could not get the version list. Check the internet connection.
+  echo No compatible build found. Check your connection and update Horizon Launcher.
   pause
   goto menu
 )
@@ -132,13 +134,15 @@ goto install
 
 :pick
 echo.
-echo Versions you can download (newest at the top, press Space to see more):
+echo Horizon builds ^(press Space to see more^). For Minecraft 26.4.1 use option 2.
+echo Enter a Horizon tag from the list below, not the Minecraft version.
 echo.
 "%L%" versions | more
 echo.
-set /p "HVER=Type the version exactly as listed (example v0.2.97), or press Enter to go back: "
+set /p "HVER=Type the version exactly as listed (including the nightly- or v prefix), or press Enter to go back: "
 if not defined HVER goto menu
-rem "0.2.97" means "v0.2.97"
+if "%HVER%"=="26.4.1" goto newest
+rem Accept numeric Horizon releases without the v prefix.
 set "FIRST=%HVER:~0,1%"
 for %%d in (0 1 2 3 4 5 6 7 8 9) do if "%FIRST%"=="%%d" set "HVER=v%HVER%"
 goto install
@@ -148,15 +152,15 @@ echo.
 echo Downloading Horizon %HVER%. The "prepare" step is slow on this laptop, let it finish.
 "%L%" settings prune-old-versions off >nul 2>nul
 "%L%" install %HVER% || goto badversion
-"%L%" settings selected-version %HVER% >nul 2>nul
+"%L%" settings selected-version %HVER% || goto failed
 "%L%" prepare --version %HVER% || "%L%" prepare --version %HVER% --download || goto failed
 rem The mods are built for one version: build them again on the new one.
 if exist horizon-waypoints-installed.txt (
   echo.
-  echo Building the game with your mods on %HVER%. This can take a while, keep this window open.
+  echo Building your mods for %HVER%. Keep this window open.
   "%L%" native-build --version %HVER% %PINS% --trust-native-code && goto built
   echo.
-  echo The mods did not build on %HVER%. Waypoints needs Horizon Nightly 2026-11-08 or newer.
+  echo The mods did not build on %HVER%. Check the mod and SDK versions above.
   echo Playing %HVER% without mods this time.
   pause
 )
@@ -179,7 +183,7 @@ echo.
 echo  Mods
 if exist horizon-waypoints-installed.txt (echo    Waypoints: installed) else (echo    Waypoints: not installed)
 echo    1. Install Waypoints, or get its newest version
-echo    2. Build the game with the installed mods again
+echo    2. Rebuild the installed mods
 echo    3. Remove Waypoints
 echo    4. List the installed mods
 echo    5. Open the mods folder
@@ -212,8 +216,8 @@ exit /b 0
 
 :build
 echo.
-echo Building the game with your mods. The first time it downloads Rust ^(about 450 MB^);
-echo it can take 30 minutes or more here. Keep this window open until it says Done.
+echo Building your mods. The first build may download Rust and the Horizon SDK.
+echo Keep this window open until it says Done.
 "%L%" native-build %PINS% --trust-native-code || goto build_failed
 echo.
 echo Done. Your old waypoints come back by themselves: type /wp list in chat to see them.
@@ -222,8 +226,8 @@ exit /b 0
 
 :build_failed
 echo.
-echo The build failed. Waypoints needs Horizon Nightly 2026-11-08 or newer: switch to the
-echo newest version in menu 2, then build again. If it still fails, send a screenshot.
+echo Check the error above. For Minecraft 26.4.1, switch to the newest Horizon build
+echo in menu 2, option 2, then update Waypoints in menu 3, option 1.
 pause
 exit /b 1
 
@@ -500,7 +504,8 @@ exit /b 0
 
 :failed
 echo.
-echo Something failed above. Send a screenshot of this window.
+echo If preparation failed, start Minecraft Java Edition 26.4.1 once in the official launcher.
+echo Check the error above before trying again.
 pause
 exit /b 1
 
