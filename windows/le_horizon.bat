@@ -61,6 +61,9 @@ if defined OLDLAUNCHER (
   goto play
 )
 
+rem Check legacy packages even when fast settings have already run.
+set "WP_MENU=%~f0"
+powershell -NoProfile -Command "$s=[IO.File]::ReadAllText($env:WP_MENU); & ([scriptblock]::Create(($s -split ('#'+'POWERSHELL'+'#'))[-1])) -RepairOnly"
 rem The Waypoints mod, once: the first run after it is in the mods list.
 if not exist horizon-waypoints-installed.txt if not defined NOBUILD (
   echo.
@@ -510,6 +513,30 @@ pause
 exit /b 1
 
 #POWERSHELL#
+param([switch]$RepairOnly)
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+function Backup-OldWaypoint($file) {
+  if (!(Test-Path -LiteralPath $file -PathType Leaf)) {return}
+  try {
+    $zip=[IO.Compression.ZipFile]::OpenRead($file)
+    try {
+      $entry=$zip.GetEntry('horizon-mod.toml')
+      if (!$entry -or $entry.Length -gt 1048576) {return}
+      $reader=New-Object IO.StreamReader($entry.Open())
+      try {$manifest=$reader.ReadToEnd()} finally {$reader.Dispose()}
+    } finally {$zip.Dispose()}
+    if ($manifest -notmatch '(?m)^\s*id\s*=\s*["'']waypoints["'']' -or
+        $manifest -notmatch '(?m)^\s*capabilities\s*=\s*\[\s*["'']game-read["'']') {return}
+    $backup=$file+'.'+[guid]::NewGuid().ToString('N')+'.bak'
+    [IO.File]::Move($file,$backup)
+    Write-Host "Disabled obsolete Waypoints. Backup: $backup"
+    $script:foundOld=$true
+  } catch {Write-Warning "Could not check $file - $_"}
+}
+if ($RepairOnly) {
+  Backup-OldWaypoint (Join-Path $env:APPDATA 'horizon\horizon-mods\waypoints.hmod')
+  return
+}
 # Fast settings, written into the game folder once. Keys the game has not written
 # yet are added; options.txt is finished after the first game start.
 $game = Join-Path $env:APPDATA 'horizon'
@@ -543,10 +570,6 @@ foreach ($name in $settings.Keys) {
   }
   [IO.File]::WriteAllLines($file, $lines)  # UTF-8 without BOM
 }
-
-# The old WebAssembly Waypoints mod no longer runs: the native one replaces it.
-$old = Join-Path $game 'horizon-mods\waypoints.hmod'
-if (Test-Path -LiteralPath $old) { Remove-Item -LiteralPath $old -Force }
 
 # options.txt only counts as done once the game itself has written it
 $opts = Join-Path $game 'options.txt'
