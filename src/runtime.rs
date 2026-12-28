@@ -8,7 +8,7 @@
 
 pub const ID: &str = "waypoints";
 pub const NAME: &str = "Waypoints";
-pub const VERSION: &str = "2.0.0";
+pub const VERSION: &str = "3.0.0";
 pub const DESCRIPTION: &str = "Named waypoints with markers on screen, a death waypoint, B to add one where you stand and /wp to manage them.";
 /// The two files in the mod's folder.
 pub const WAYPOINTS_FILE: &str = "waypoints";
@@ -138,8 +138,16 @@ impl Settings {
                 "zoom" => s.zoom = value.parse().unwrap_or(s.zoom),
                 "markers" => s.markers = value != "false",
                 "death" => s.death = value != "false",
-                "size" => s.size = value.parse().map_or(s.size, |i: usize| i.min(MARKER_SIZES.len() - 1)),
-                "labels" => s.labels = value.parse().map_or(s.labels, |i: usize| i.min(LABELS.len() - 1)),
+                "size" => {
+                    s.size = value
+                        .parse()
+                        .map_or(s.size, |i: usize| i.min(MARKER_SIZES.len() - 1))
+                }
+                "labels" => {
+                    s.labels = value
+                        .parse()
+                        .map_or(s.labels, |i: usize| i.min(LABELS.len() - 1))
+                }
                 _ => {}
             }
         }
@@ -177,10 +185,17 @@ pub struct Outcome {
 
 impl Outcome {
     fn say(text: impl Into<String>) -> Self {
-        Self { chat: vec![text.into()], ..Self::default() }
+        Self {
+            chat: vec![text.into()],
+            ..Self::default()
+        }
     }
     fn saved(text: impl Into<String>) -> Self {
-        Self { chat: vec![text.into()], changed: true, send: None }
+        Self {
+            chat: vec![text.into()],
+            changed: true,
+            send: None,
+        }
     }
 }
 
@@ -222,9 +237,10 @@ pub fn dim_label(dim: &str) -> &str {
 fn coordinate(token: &str, here: i32) -> Option<i32> {
     match token {
         "~" => Some(here),
-        t => t
-            .strip_prefix('~')
-            .map_or_else(|| t.parse().ok(), |d| d.parse::<i32>().ok().map(|d| here + d)),
+        t => t.strip_prefix('~').map_or_else(
+            || t.parse().ok(),
+            |d| d.parse::<i32>().ok().map(|d| here + d),
+        ),
     }
 }
 
@@ -251,7 +267,11 @@ impl Waypoints {
     /// The mod's two files, `None` when one isn't there yet.
     pub fn load(waypoints: Option<&str>, settings: Option<&str>) -> Self {
         Self {
-            list: waypoints.unwrap_or_default().lines().filter_map(Waypoint::parse).collect(),
+            list: waypoints
+                .unwrap_or_default()
+                .lines()
+                .filter_map(Waypoint::parse)
+                .collect(),
             settings: Settings::parse(settings.unwrap_or_default()),
         }
     }
@@ -273,12 +293,16 @@ impl Waypoints {
 
     /// The active group's waypoints, by index into `list`.
     pub fn in_group(&self) -> Vec<usize> {
-        (0..self.list.len()).filter(|&i| self.list[i].group == self.settings.group).collect()
+        (0..self.list.len())
+            .filter(|&i| self.list[i].group == self.settings.group)
+            .collect()
     }
 
     /// The active group's waypoint called `name` (any case), the player's dimension's first.
     fn find(&self, name: &str, dim: Option<&str>) -> Option<usize> {
-        let matches = |w: &Waypoint| w.group == self.settings.group && w.name.eq_ignore_ascii_case(name.trim());
+        let matches = |w: &Waypoint| {
+            w.group == self.settings.group && w.name.eq_ignore_ascii_case(name.trim())
+        };
         self.list
             .iter()
             .position(|w| matches(w) && Some(w.dim.as_str()) == dim)
@@ -289,8 +313,13 @@ impl Waypoints {
         if name.trim().is_empty() {
             return Err("Name a waypoint: /wp list shows them".to_owned());
         }
-        self.find(name, dim)
-            .ok_or_else(|| format!("No waypoint \"{}\" in group \"{}\"", name.trim(), self.settings.group))
+        self.find(name, dim).ok_or_else(|| {
+            format!(
+                "No waypoint \"{}\" in group \"{}\"",
+                name.trim(),
+                self.settings.group
+            )
+        })
     }
 
     /// Adds `name` (or moves it) to `at` in `dim`.
@@ -316,7 +345,16 @@ impl Waypoints {
             }
         } else {
             let color = color.unwrap_or(NEW_COLORS[self.list.len() % NEW_COLORS.len()]);
-            self.list.push(Waypoint { group, dim: dim.to_owned(), name: name.clone(), x, y, z, color, shown: true });
+            self.list.push(Waypoint {
+                group,
+                dim: dim.to_owned(),
+                name: name.clone(),
+                x,
+                y,
+                z,
+                color,
+                shown: true,
+            });
         }
         format!(
             "{} \"{name}\" at {x} {y} {z} ({})",
@@ -345,7 +383,12 @@ impl Waypoints {
         }
         for w in mine {
             let hidden = if w.shown { "" } else { " (hidden)" };
-            lines.push(format!("{}: {} ({}){hidden}", w.name, w.coords(), dim_label(&w.dim)));
+            lines.push(format!(
+                "{}: {} ({}){hidden}",
+                w.name,
+                w.coords(),
+                dim_label(&w.dim)
+            ));
         }
         lines
     }
@@ -357,7 +400,10 @@ impl Waypoints {
         let rest = rest.trim();
         let dim = here.map(|h| h.dim.as_str());
         let result = match verb.to_ascii_lowercase().as_str() {
-            "" | "help" => Ok(Outcome { chat: HELP.iter().map(|l| (*l).to_owned()).collect(), ..Outcome::default() }),
+            "" | "help" => Ok(Outcome {
+                chat: HELP.iter().map(|l| (*l).to_owned()).collect(),
+                ..Outcome::default()
+            }),
             "add" | "set" => self.add(rest, here),
             "remove" | "delete" | "del" | "rm" => self.named(rest, dim).map(|i| {
                 let w = self.list.remove(i);
@@ -366,19 +412,33 @@ impl Waypoints {
             "hide" | "show" => self.named(rest, dim).map(|i| {
                 self.list[i].shown = verb.eq_ignore_ascii_case("show");
                 let w = &self.list[i];
-                Outcome::saved(format!("\"{}\" is {}", w.name, if w.shown { "shown" } else { "hidden" }))
+                Outcome::saved(format!(
+                    "\"{}\" is {}",
+                    w.name,
+                    if w.shown { "shown" } else { "hidden" }
+                ))
             }),
             "color" | "colour" => self.color(rest, dim),
-            "list" | "ls" => Ok(Outcome { chat: self.list_lines(dim), ..Outcome::default() }),
+            "list" | "ls" => Ok(Outcome {
+                chat: self.list_lines(dim),
+                ..Outcome::default()
+            }),
             "tp" => self.named(rest, dim).and_then(|i| {
                 let w = &self.list[i];
                 if dim.is_some_and(|d| d != w.dim) {
                     return Err(format!("\"{}\" is in the {}", w.name, dim_label(&w.dim)));
                 }
-                Ok(Outcome { send: Some(format!("/tp @s {}.5 {} {}.5", w.x, w.y, w.z)), ..Outcome::default() })
+                Ok(Outcome {
+                    send: Some(format!("/tp @s {}.5 {} {}.5", w.x, w.y, w.z)),
+                    ..Outcome::default()
+                })
             }),
             "group" => Ok(if rest.is_empty() {
-                Outcome::say(format!("Group \"{}\"; groups: {}", self.settings.group, self.groups().join(", ")))
+                Outcome::say(format!(
+                    "Group \"{}\"; groups: {}",
+                    self.settings.group,
+                    self.groups().join(", ")
+                ))
             } else {
                 self.settings.group = clean(rest);
                 Outcome::saved(format!("Now showing group \"{}\"", self.settings.group))
@@ -386,11 +446,21 @@ impl Waypoints {
             "rename" | "mv" => self.rename(rest, dim),
             "markers" => {
                 self.settings.markers = !self.settings.markers;
-                Ok(Outcome::saved(format!("Markers {}", if self.settings.markers { "shown" } else { "hidden" })))
+                Ok(Outcome::saved(format!(
+                    "Markers {}",
+                    if self.settings.markers {
+                        "shown"
+                    } else {
+                        "hidden"
+                    }
+                )))
             }
             "death" => {
                 self.settings.death = !self.settings.death;
-                Ok(Outcome::saved(format!("Death waypoint {}", if self.settings.death { "on" } else { "off" })))
+                Ok(Outcome::saved(format!(
+                    "Death waypoint {}",
+                    if self.settings.death { "on" } else { "off" }
+                )))
             }
             other => Err(format!("Unknown /wp {other}: /wp help lists the commands")),
         };
@@ -404,23 +474,38 @@ impl Waypoints {
         let mut target = at;
         let mut name = tokens.as_slice();
         if let [rest @ .., x, y, z] = tokens.as_slice()
-            && let (Some(x), Some(y), Some(z)) = (coordinate(x, at.0), coordinate(y, at.1), coordinate(z, at.2))
+            && let (Some(x), Some(y), Some(z)) = (
+                coordinate(x, at.0),
+                coordinate(y, at.1),
+                coordinate(z, at.2),
+            )
         {
             target = (x, y, z);
             name = rest;
         }
-        Ok(Outcome::saved(self.put(&name.join(" "), target, &here.dim, None)))
+        Ok(Outcome::saved(self.put(
+            &name.join(" "),
+            target,
+            &here.dim,
+            None,
+        )))
     }
 
     fn color(&mut self, args: &str, dim: Option<&str>) -> Result<Outcome, String> {
-        let (name, color) = args.rsplit_once(char::is_whitespace).ok_or("Usage: /wp color <name> <colour>")?;
+        let (name, color) = args
+            .rsplit_once(char::is_whitespace)
+            .ok_or("Usage: /wp color <name> <colour>")?;
         let c = color_index(color).ok_or_else(|| {
             let names: Vec<&str> = COLORS.iter().map(|c| c.0).collect();
             format!("Unknown colour \"{color}\": {}", names.join(", "))
         })?;
         let i = self.named(name, dim)?;
         self.list[i].color = c;
-        Ok(Outcome::saved(format!("\"{}\" is {}", self.list[i].name, COLORS[usize::from(c)].0)))
+        Ok(Outcome::saved(format!(
+            "\"{}\" is {}",
+            self.list[i].name,
+            COLORS[usize::from(c)].0
+        )))
     }
 
     /// `/wp rename <old name> <new name>`: the longest start of the words that names a
@@ -428,7 +513,11 @@ impl Waypoints {
     fn rename(&mut self, args: &str, dim: Option<&str>) -> Result<Outcome, String> {
         const USAGE: &str = "Usage: /wp rename <old name> <new name>";
         let (i, new) = if let Some((old, new)) = args.split_once('>') {
-            (self.find(old, dim).ok_or_else(|| format!("No waypoint \"{}\"", old.trim()))?, new.to_owned())
+            (
+                self.find(old, dim)
+                    .ok_or_else(|| format!("No waypoint \"{}\"", old.trim()))?,
+                new.to_owned(),
+            )
         } else {
             let words: Vec<&str> = args.split_whitespace().collect();
             (1..words.len())
@@ -464,7 +553,12 @@ impl Waypoints {
                 "minecraft:the_end" => "E",
                 _ => "?",
             };
-            buttons.push(format!("{} {dim} {} {}", if w.shown { "[x]" } else { "[ ]" }, w.name, w.coords()));
+            buttons.push(format!(
+                "{} {dim} {} {}",
+                if w.shown { "[x]" } else { "[ ]" },
+                w.name,
+                w.coords()
+            ));
         }
         buttons
     }
@@ -479,7 +573,10 @@ impl Waypoints {
             3 => s.death = !s.death,
             4 => {
                 let groups = self.groups();
-                let at = groups.iter().position(|g| *g == self.settings.group).unwrap_or(0);
+                let at = groups
+                    .iter()
+                    .position(|g| *g == self.settings.group)
+                    .unwrap_or(0);
                 self.settings.group = groups[(at + 1) % groups.len()].clone();
             }
             row => match self.in_group().get(row - BUTTONS) {
@@ -493,14 +590,22 @@ impl Waypoints {
     /// The markers to draw in `dim`: the shown waypoints of the group.
     pub fn markers<'a>(&'a self, dim: &'a str) -> impl Iterator<Item = &'a Waypoint> {
         let group = &self.settings.group;
-        self.list.iter().filter(move |w| w.shown && w.group == *group && w.dim == dim)
+        self.list
+            .iter()
+            .filter(move |w| w.shown && w.group == *group && w.dim == dim)
     }
 }
 
 /// Where world offset `d` from the camera lands on a `w` × `h` GUI, through the camera's
 /// camera-relative `view` and `projection` matrices (column-major); none behind it or off
 /// screen.
-pub fn project(view: &[f32; 16], projection: &[f32; 16], d: [f64; 3], w: f32, h: f32) -> Option<(f32, f32)> {
+pub fn project(
+    view: &[f32; 16],
+    projection: &[f32; 16],
+    d: [f64; 3],
+    w: f32,
+    h: f32,
+) -> Option<(f32, f32)> {
     let mul = |m: &[f32; 16], v: [f64; 4]| -> [f64; 4] {
         let mut out = [0.0; 4];
         for (row, o) in out.iter_mut().enumerate() {
@@ -522,11 +627,26 @@ pub fn project(view: &[f32; 16], projection: &[f32; 16], d: [f64; 3], w: f32, h:
 /// Where world offset `d` from a camera turned `yaw`, `pitch` (degrees; yaw 0 faces south,
 /// +Z) with a vertical field of view of `fov` degrees lands on a `w` × `h` GUI; none behind it
 /// or off screen. For when the game gives no matrices: the frame's own camera pose.
-pub fn project_pose(yaw: f32, pitch: f32, fov: f32, d: [f64; 3], w: f32, h: f32) -> Option<(f32, f32)> {
+pub fn project_pose(
+    yaw: f32,
+    pitch: f32,
+    fov: f32,
+    d: [f64; 3],
+    w: f32,
+    h: f32,
+) -> Option<(f32, f32)> {
     let (yaw, pitch) = (f64::from(yaw).to_radians(), f64::from(pitch).to_radians());
-    let ahead = [-yaw.sin() * pitch.cos(), -pitch.sin(), yaw.cos() * pitch.cos()];
+    let ahead = [
+        -yaw.sin() * pitch.cos(),
+        -pitch.sin(),
+        yaw.cos() * pitch.cos(),
+    ];
     let right = [-yaw.cos(), 0.0, -yaw.sin()];
-    let up = [-yaw.sin() * pitch.sin(), pitch.cos(), yaw.cos() * pitch.sin()];
+    let up = [
+        -yaw.sin() * pitch.sin(),
+        pitch.cos(),
+        yaw.cos() * pitch.sin(),
+    ];
     let dot = |a: [f64; 3]| a[0] * d[0] + a[1] * d[1] + a[2] * d[2];
     let (r, u, a) = (dot(right), dot(up), dot(ahead));
     if a <= 0.05 {
@@ -557,10 +677,16 @@ mod tests {
 
     const OLD_WAYPOINTS: &str = "default\tminecraft:overworld\tStronghold\t-4491\t-42\t605\tgreen\ttrue\n\
 default\tminecraft:the_nether\tfortress\t-777\t61\t-222\tdark_green\tfalse\n";
-    const OLD_SETTINGS: &str = "group=default\nfov=105\nzoom=4\nmarkers=true\ndeath=true\nsize=1\nlabels=0\n";
+    const OLD_SETTINGS: &str =
+        "group=default\nfov=105\nzoom=4\nmarkers=true\ndeath=true\nsize=1\nlabels=0\n";
 
     fn here() -> Here {
-        Here { x: 10.7, y: 64.0, z: -3.2, dim: "minecraft:overworld".into() }
+        Here {
+            x: 10.7,
+            y: 64.0,
+            z: -3.2,
+            dim: "minecraft:overworld".into(),
+        }
     }
 
     #[test]
@@ -568,7 +694,10 @@ default\tminecraft:the_nether\tfortress\t-777\t61\t-222\tdark_green\tfalse\n";
         let wp = Waypoints::load(Some(OLD_WAYPOINTS), Some(OLD_SETTINGS));
         assert_eq!(wp.list.len(), 2);
         assert_eq!(wp.list[0].name, "Stronghold");
-        assert_eq!((wp.list[0].x, wp.list[0].y, wp.list[0].z), (-4491, -42, 605));
+        assert_eq!(
+            (wp.list[0].x, wp.list[0].y, wp.list[0].z),
+            (-4491, -42, 605)
+        );
         assert!(!wp.list[1].shown);
         let (lines, settings) = wp.files();
         assert_eq!(lines, OLD_WAYPOINTS);
@@ -597,7 +726,10 @@ default\tminecraft:the_nether\tfortress\t-777\t61\t-222\tdark_green\tfalse\n";
         assert_eq!(wp.list[1].color, 6);
         wp.run("hide home", Some(&here()));
         assert!(!wp.list[0].shown);
-        assert_eq!(wp.run("tp Base Camp", Some(&here())).send.as_deref(), Some("/tp @s 100.5 69 -5.5"));
+        assert_eq!(
+            wp.run("tp Base Camp", Some(&here())).send.as_deref(),
+            Some("/tp @s 100.5 69 -5.5")
+        );
         wp.run("remove Base Camp", Some(&here()));
         assert_eq!(wp.list.len(), 1);
         assert!(!wp.run("remove nothing", Some(&here())).changed);
@@ -609,7 +741,12 @@ default\tminecraft:the_nether\tfortress\t-777\t61\t-222\tdark_green\tfalse\n";
         let mut wp = Waypoints::load(None, None);
         assert!(wp.died(&here()).is_some());
         assert_eq!(wp.list[0].name, DEATH_NAME);
-        wp.died(&Here { x: 0.0, y: 70.0, z: 0.0, dim: "minecraft:overworld".into() });
+        wp.died(&Here {
+            x: 0.0,
+            y: 70.0,
+            z: 0.0,
+            dim: "minecraft:overworld".into(),
+        });
         assert_eq!(wp.list.len(), 1, "moved, not added again");
         wp.run("death", None);
         assert!(wp.died(&here()).is_none());
@@ -629,11 +766,18 @@ default\tminecraft:the_nether\tfortress\t-777\t61\t-222\tdark_green\tfalse\n";
     #[test]
     fn straight_ahead_is_the_middle_and_behind_is_nothing() {
         // Identity view, a plain perspective projection looking down -Z.
-        let view = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0];
+        let view = [
+            1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0,
+        ];
         let f = 1.0 / (35f32.to_radians()).tan();
-        let projection = [f, 0.0, 0.0, 0.0, 0.0, f, 0.0, 0.0, 0.0, 0.0, 0.0, -1.0, 0.0, 0.0, 0.05, 0.0];
+        let projection = [
+            f, 0.0, 0.0, 0.0, 0.0, f, 0.0, 0.0, 0.0, 0.0, 0.0, -1.0, 0.0, 0.0, 0.05, 0.0,
+        ];
         let (x, y) = project(&view, &projection, [0.0, 0.0, -10.0], 400.0, 200.0).unwrap();
-        assert!((x - 200.0).abs() < 0.01 && (y - 100.0).abs() < 0.01, "{x} {y}");
+        assert!(
+            (x - 200.0).abs() < 0.01 && (y - 100.0).abs() < 0.01,
+            "{x} {y}"
+        );
         let (_, up) = project(&view, &projection, [0.0, 2.0, -10.0], 400.0, 200.0).unwrap();
         assert!(up < 100.0, "higher is up the screen");
         assert!(project(&view, &projection, [0.0, 0.0, 10.0], 400.0, 200.0).is_none());

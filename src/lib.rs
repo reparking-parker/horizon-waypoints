@@ -1,0 +1,182 @@
+mod runtime;
+use mod_api::{
+    self, ClientHost, ClientTickPostEvent, Command, CommandEvent, Flow, GuiRenderPostEvent, Hooks,
+    KeyRegistration, RegisterClientCommandsEvent, Registrar, RegistrationContext, Text,
+};
+use runtime as m;
+use std::cell::RefCell;
+thread_local! {
+ static STATE:RefCell<Option<m::Waypoints>>=const{RefCell::new(None)};
+ static LAST:RefCell<Option<m::Here>>=const{RefCell::new(None)};
+}
+fn with<T>(h: &dyn ClientHost, f: impl FnOnce(&mut m::Waypoints) -> T) -> T {
+    STATE.with_borrow_mut(|s| {
+        f(s.get_or_insert_with(|| {
+            m::Waypoints::load(
+                h.setting(m::ID, m::WAYPOINTS_FILE).as_deref(),
+                h.setting(m::ID, m::SETTINGS_FILE).as_deref(),
+            )
+        }))
+    })
+}
+fn save(h: &dyn ClientHost) {
+    let (a, b) = with(h, |w| w.files());
+    h.set_setting(m::ID, m::WAYPOINTS_FILE, &a);
+    h.set_setting(m::ID, m::SETTINGS_FILE, &b);
+}
+fn here(h: &dyn ClientHost) -> Option<m::Here> {
+    let p = h.local_player()?;
+    let [x, y, z] = p.entity().position(h)?;
+    Some(m::Here {
+        x,
+        y,
+        z,
+        dim: p.dimension(h)?.to_string(),
+    })
+}
+#[derive(Default)]
+struct Mod;
+#[mod_api::horizon_mod]
+impl Hooks for Mod {
+    fn register(&self, r: &mut dyn Registrar, _: &RegistrationContext) {
+        for [id, label, key] in [m::ADD_KEY, m::LIST_KEY] {
+            r.register_key_mapping(KeyRegistration::new(id, key).label(label));
+        }
+    }
+    fn register_client_commands(
+        &self,
+        _: &mut dyn ClientHost,
+        e: &mut RegisterClientCommandsEvent<'_>,
+    ) {
+        e.commands.push(Command::new("wp"));
+        e.commands.push(Command::new("wp <text>"));
+    }
+    fn command(&self, h: &mut dyn ClientHost, e: &mut CommandEvent<'_>) -> Flow {
+        let (cmd, args) = e.command.split_once(' ').unwrap_or((e.command, ""));
+        if cmd != "wp" {
+            return Flow::Continue;
+        }
+        if args.split_whitespace().next() == Some("settings") {
+            if let Some(i) = args
+                .split_whitespace()
+                .nth(1)
+                .and_then(|n| n.parse::<usize>().ok())
+                .and_then(|i| i.checked_sub(1))
+                && with(h, |w| w.click(i))
+            {
+                save(h)
+            }
+            for (i, line) in with(h, |w| w.page()).iter().enumerate() {
+                let _ = h.chat_line(Text::literal(format!("/wp settings {} - {line}", i + 1)));
+            }
+            return Flow::Cancel;
+        }
+        let out = with(h, |w| w.run(args, here(h).as_ref()));
+        if out.changed {
+            save(h)
+        }
+        for line in out.chat {
+            let _ = h.chat_line(Text::literal(line));
+        }
+        if let Some(send) = out.send
+            && let Err(err) = h.send_chat(&send)
+        {
+            let _ = h.chat_line(Text::literal(err));
+        }
+        Flow::Cancel
+    }
+    fn client_disconnecting(&self, _: &dyn ClientHost, _: &mut mod_api::ClientDisconnectingEvent) {
+        LAST.set(None);
+        STATE.set(None);
+    }
+    fn client_tick_post(&self, h: &mut dyn ClientHost, _: &mut ClientTickPostEvent) {
+        let Some(at) = here(h) else {
+            LAST.set(None);
+            return;
+        };
+        match h.local_player().and_then(|p| p.entity().is_alive(h)) {
+            Some(false) => {
+                if let Some(last) = LAST.take()
+                    && last.dim == at.dim
+                    && let Some(line) = with(h, |w| w.died(&last))
+                {
+                    save(h);
+                    let _ = h.chat_line(Text::literal(line));
+                }
+                return;
+            }
+            Some(true) => LAST.set(here(h)),
+            None => return,
+        }
+        if h.consume_click(m::ID, "add") {
+            let line = with(h, |w| w.put("", at.block(), &at.dim, None));
+            save(h);
+            let _ = h.chat_line(Text::literal(line));
+        }
+        if h.consume_click(m::ID, "menu") {
+            for line in with(h, |w| w.list_lines(Some(&at.dim))) {
+                let _ = h.chat_line(Text::literal(line));
+            }
+        }
+    }
+    fn gui_render_post(&self, host: &dyn ClientHost, e: &mut GuiRenderPostEvent<'_>) {
+        if e.gui_hidden {
+            return;
+        }
+        let Some(c) = host.camera() else { return };
+        let batch = &mut *e.batch;
+        let [w, h] = batch.size();
+        let eye = c.position;
+        let project = |d| m::project(&c.view, &c.projection, d, w, h);
+        let (size, labels, mut marks) = with(host, |wp| {
+            let s = &wp.settings;
+            if !s.markers {
+                return (0, m::LABELS[s.labels], Vec::new());
+            }
+            let marks: Vec<(f32, f32, f64, String, u32)> = wp
+                .markers(&c.dimension)
+                .filter_map(|m| {
+                    let d = [
+                        f64::from(m.x) + 0.5 - eye[0],
+                        f64::from(m.y) + 1.0 - eye[1],
+                        f64::from(m.z) + 0.5 - eye[2],
+                    ];
+                    let (x, y) = project(d)?;
+                    let far = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+                    Some((x, y, far, m.name.clone(), m.rgb()))
+                })
+                .collect();
+            (m::MARKER_SIZES[s.size].0, m::LABELS[s.labels], marks)
+        });
+        // Farthest first, so the nearest draw on top.
+        marks.sort_by(|a, b| b.2.total_cmp(&a.2));
+        let marks = &marks[marks.len().saturating_sub(500)..];
+        for (x, y, _, _, rgb) in marks {
+            for (left, top, width) in m::diamond(size) {
+                let rect = [(x + left).round(), (y + top).round(), width, 1.0];
+                batch.fill(rect, m::MARKER_ALPHA << 24 | rgb);
+            }
+        }
+        let off = |x: f32, y: f32| (x - w / 2.0).hypot(y - h / 2.0);
+        let named: Vec<&(f32, f32, f64, String, u32)> = match labels {
+            "All" => marks.iter().collect(),
+            "Off" => Vec::new(),
+            _ => marks
+                .iter()
+                .filter(|m| off(m.0, m.1) <= m::LABEL_RADIUS)
+                .min_by(|a, b| off(a.0, a.1).total_cmp(&off(b.0, b.1)))
+                .into_iter()
+                .collect(),
+        };
+        for (x, y, far, name, rgb) in named {
+            let text = format!("{name} {far:.0} m");
+            let tw = batch.text_width(&text);
+            batch.text(
+                &text,
+                [(x - tw / 2.0).round(), (y + size as f32 + 3.0).round()],
+                0xff000000 | *rgb,
+                true,
+            );
+        }
+    }
+}
