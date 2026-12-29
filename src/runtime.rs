@@ -8,14 +8,14 @@
 
 pub const ID: &str = "waypoints";
 pub const NAME: &str = "Waypoints";
-pub const VERSION: &str = "3.0.1";
+pub const VERSION: &str = "3.1.0";
 pub const DESCRIPTION: &str = "Named waypoints with markers on screen, a death waypoint, B to add one where you stand and /wp to manage them.";
 /// The two files in the mod's folder.
 pub const WAYPOINTS_FILE: &str = "waypoints";
 pub const SETTINGS_FILE: &str = "settings";
 /// The mod's keys: name, label and default key.
 pub const ADD_KEY: [&str; 3] = ["add", "Add a waypoint here", "key.keyboard.b"];
-pub const LIST_KEY: [&str; 3] = ["menu", "List the waypoints in chat", "key.keyboard.u"];
+pub const LIST_KEY: [&str; 3] = ["menu", "Open waypoint manager", "key.keyboard.u"];
 
 /// Vanilla's chat colours.
 pub const COLORS: [(&str, u32); 16] = [
@@ -260,7 +260,7 @@ const HELP: [&str; 11] = [
     "/wp group [name]: show or switch to another set",
     "/wp markers: markers on screen on or off",
     "/wp death: the death waypoint on or off",
-    "B adds a waypoint where you stand, U lists them",
+    "B adds a waypoint where you stand, U opens the waypoint manager",
 ];
 
 impl Waypoints {
@@ -325,8 +325,11 @@ impl Waypoints {
     /// Adds `name` (or moves it) to `at` in `dim`.
     pub fn put(&mut self, name: &str, at: (i32, i32, i32), dim: &str, color: Option<u8>) -> String {
         let name = if name.is_empty() {
-            let n = self.in_group().len();
-            format!("Waypoint {}", n + 1)
+            let mut n = self.in_group().len() + 1;
+            while self.find(&format!("Waypoint {n}"), Some(dim)).is_some() {
+                n += 1;
+            }
+            format!("Waypoint {n}")
         } else {
             clean(name)
         };
@@ -844,4 +847,17 @@ fn reconnect_restores_markers_and_respects_deletions() {
     joined.run("remove Home", None);
     assert!(decode(&joined.encode()).unwrap().list.is_empty());
     assert!(decode(b"WP1\nbroken").is_err());
+}
+
+#[test]
+fn adding_after_delete_never_moves_a_surviving_marker() {
+    let mut w = Waypoints::load(None, None);
+    for x in 1..=3 {
+        w.put("", (x, 2, 3), "minecraft:overworld", None);
+    }
+    w.list.remove(0);
+    w.put("", (99, 2, 3), "minecraft:overworld", None);
+    assert_eq!(w.list.len(), 3);
+    assert_eq!(w.list[1].x, 3);
+    assert_eq!(w.list[2].name, "Waypoint 4");
 }

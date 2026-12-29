@@ -1,3 +1,6 @@
+mod menu;
+mod panel;
+thread_local! { static MENU:RefCell<menu::Menu>=RefCell::default(); }
 mod runtime;
 use mod_api::{
     self, ClientHost, ClientTickPostEvent, Command, CommandEvent, Flow, GuiRenderPostEvent, Hooks,
@@ -45,12 +48,11 @@ fn ready(h: &mut dyn ClientHost) -> bool {
 fn with<T>(_h: &dyn ClientHost, f: impl FnOnce(&mut m::Waypoints) -> T) -> T {
     STATE.with_borrow_mut(|s| f(s.as_mut().expect("loaded before use")))
 }
-fn save(h: &mut dyn ClientHost) {
+fn persist(h: &dyn ClientHost) -> Result<(), String> {
     let bytes = with(h, |w| w.encode());
     let path = mod_api::ConfigPath::new(FILE).unwrap();
     let fs = h.data_files();
-    if let Err(err) = fs
-        .write(&path, &bytes)
+    fs.write(&path, &bytes)
         .map_err(|e| format!("{e:?}"))
         .and_then(|_| {
             let saved = fs.read(&path).map_err(|e| format!("{e:?}"))?;
@@ -60,7 +62,9 @@ fn save(h: &mut dyn ClientHost) {
                 Err("read-back mismatch".into())
             }
         })
-    {
+}
+fn save(h: &mut dyn ClientHost) {
+    if let Err(err) = persist(h) {
         let _ = h.chat_line(Text::literal(format!(
             "Waypoints: save unconfirmed ({err}). Copy coordinates before leaving!"
         )));
@@ -132,6 +136,7 @@ impl Hooks for Mod {
     }
     fn client_disconnecting(&self, _: &dyn ClientHost, _: &mut mod_api::ClientDisconnectingEvent) {
         LAST.set(None);
+        MENU.set(Default::default());
         STATE.set(None);
         FAILED.set(false);
     }
@@ -162,11 +167,64 @@ impl Hooks for Mod {
             save(h);
             let _ = h.chat_line(Text::literal(line));
         }
-        if h.consume_click(m::ID, "menu") {
-            for line in with(h, |w| w.list_lines(Some(&at.dim))) {
-                let _ = h.chat_line(Text::literal(line));
-            }
+        if h.consume_click(m::ID, "menu") && h.playing() {
+            MENU.set(Default::default());
+            h.mod_screen_open(m::ID);
         }
+    }
+    fn client_tick_pre(&self, h: &mut dyn ClientHost, _: &mut mod_api::ClientTickPreEvent) {
+        if MENU.with_borrow_mut(|ui| std::mem::take(&mut ui.close)) && h.mod_screen() == Some(m::ID)
+        {
+            h.mod_screen_close(m::ID);
+        }
+    }
+    fn screen_render_post(&self, h: &dyn ClientHost, e: &mut mod_api::ScreenRenderPostEvent<'_>) {
+        if h.mod_screen() != Some(m::ID) {
+            return;
+        }
+        STATE.with_borrow(|s| {
+            if let Some(w) = s {
+                MENU.with_borrow_mut(|ui| panel::render(e.draw, e.screen.mouse, ui, w))
+            }
+        });
+    }
+    fn screen_mouse_button_pressed_pre(
+        &self,
+        h: &dyn ClientHost,
+        e: &mut mod_api::ScreenMouseButtonPressedPreEvent<'_>,
+    ) -> Flow {
+        if h.mod_screen() != Some(m::ID) || e.button != 0 {
+            return Flow::Continue;
+        }
+        let changed = MENU.with_borrow_mut(|ui| {
+            let Some((_, action)) = ui
+                .hits
+                .iter()
+                .find(|(rect, _)| menu::inside(*rect, e.screen.mouse))
+                .cloned()
+            else {
+                return false;
+            };
+            STATE.with_borrow_mut(|s| s.as_mut().is_some_and(|w| ui.apply(w, action)))
+        });
+        if changed {
+            let failed = persist(h).is_err();
+            MENU.with_borrow_mut(|ui| ui.error = failed);
+        }
+        Flow::Cancel
+    }
+    fn screen_mouse_scrolled_pre(
+        &self,
+        h: &dyn ClientHost,
+        e: &mut mod_api::ScreenMouseScrolledPreEvent<'_>,
+    ) -> Flow {
+        if h.mod_screen() != Some(m::ID) {
+            return Flow::Continue;
+        }
+        if e.scroll[1] != 0. {
+            MENU.with_borrow_mut(|ui| ui.scroll(if e.scroll[1] > 0. { -1 } else { 1 }));
+        }
+        Flow::Cancel
     }
     fn gui_render_post(&self, host: &dyn ClientHost, e: &mut GuiRenderPostEvent<'_>) {
         if e.gui_hidden || STATE.with_borrow(Option::is_none) {
