@@ -1,6 +1,6 @@
 id = "waypoints"
 name = "Waypoints"
-version = "3.0.0"
+version = "3.0.1"
 description = "B adds a waypoint, U lists markers and /wp settings manages them."
 license = "MIT"
 api = "0.2"

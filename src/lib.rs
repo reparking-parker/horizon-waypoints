@@ -9,20 +9,62 @@ thread_local! {
  static STATE:RefCell<Option<m::Waypoints>>=const{RefCell::new(None)};
  static LAST:RefCell<Option<m::Here>>=const{RefCell::new(None)};
 }
-fn with<T>(h: &dyn ClientHost, f: impl FnOnce(&mut m::Waypoints) -> T) -> T {
-    STATE.with_borrow_mut(|s| {
-        f(s.get_or_insert_with(|| {
-            m::Waypoints::load(
-                h.setting(m::ID, m::WAYPOINTS_FILE).as_deref(),
-                h.setting(m::ID, m::SETTINGS_FILE).as_deref(),
-            )
-        }))
-    })
+const FILE: &str = "waypoints-v1.txt";
+fn read(h: &dyn ClientHost) -> Result<m::Waypoints, String> {
+    let fs = h.data_files();
+    let path = mod_api::ConfigPath::new(FILE).unwrap();
+    if fs.stat(&path).map_err(|e| format!("{e:?}"))?.is_some() {
+        let bytes = fs.read(&path).map_err(|e| format!("{e:?}"))?;
+        return m::decode(&bytes);
+    }
+    let dir = h
+        .instance_dir()
+        .join("horizon-mods/.horizon-mod-data/waypoints");
+    m::legacy(&dir)
 }
-fn save(h: &dyn ClientHost) {
-    let (a, b) = with(h, |w| w.files());
-    h.set_setting(m::ID, m::WAYPOINTS_FILE, &a);
-    h.set_setting(m::ID, m::SETTINGS_FILE, &b);
+thread_local! {static FAILED:std::cell::Cell<bool>=const{std::cell::Cell::new(false)};}
+fn ready(h: &mut dyn ClientHost) -> bool {
+    if STATE.with_borrow(Option::is_some) {
+        return true;
+    }
+    if FAILED.get() {
+        return false;
+    }
+    match read(h) {
+        Ok(w) => {
+            STATE.set(Some(w));
+            true
+        }
+        Err(err) => {
+            FAILED.set(true);
+            let _=h.chat_line(Text::literal(format!("Waypoints: cannot load ({err}). Saving disabled to protect your data. Reconnect to retry.")));
+            false
+        }
+    }
+}
+fn with<T>(_h: &dyn ClientHost, f: impl FnOnce(&mut m::Waypoints) -> T) -> T {
+    STATE.with_borrow_mut(|s| f(s.as_mut().expect("loaded before use")))
+}
+fn save(h: &mut dyn ClientHost) {
+    let bytes = with(h, |w| w.encode());
+    let path = mod_api::ConfigPath::new(FILE).unwrap();
+    let fs = h.data_files();
+    if let Err(err) = fs
+        .write(&path, &bytes)
+        .map_err(|e| format!("{e:?}"))
+        .and_then(|_| {
+            let saved = fs.read(&path).map_err(|e| format!("{e:?}"))?;
+            if saved == bytes {
+                Ok(())
+            } else {
+                Err("read-back mismatch".into())
+            }
+        })
+    {
+        let _ = h.chat_line(Text::literal(format!(
+            "Waypoints: save unconfirmed ({err}). Copy coordinates before leaving!"
+        )));
+    }
 }
 fn here(h: &dyn ClientHost) -> Option<m::Here> {
     let p = h.local_player()?;
@@ -56,6 +98,9 @@ impl Hooks for Mod {
         if cmd != "wp" {
             return Flow::Continue;
         }
+        if !ready(h) {
+            return Flow::Cancel;
+        }
         if args.split_whitespace().next() == Some("settings") {
             if let Some(i) = args
                 .split_whitespace()
@@ -88,12 +133,16 @@ impl Hooks for Mod {
     fn client_disconnecting(&self, _: &dyn ClientHost, _: &mut mod_api::ClientDisconnectingEvent) {
         LAST.set(None);
         STATE.set(None);
+        FAILED.set(false);
     }
     fn client_tick_post(&self, h: &mut dyn ClientHost, _: &mut ClientTickPostEvent) {
         let Some(at) = here(h) else {
             LAST.set(None);
             return;
         };
+        if !ready(h) {
+            return;
+        }
         match h.local_player().and_then(|p| p.entity().is_alive(h)) {
             Some(false) => {
                 if let Some(last) = LAST.take()
@@ -120,7 +169,7 @@ impl Hooks for Mod {
         }
     }
     fn gui_render_post(&self, host: &dyn ClientHost, e: &mut GuiRenderPostEvent<'_>) {
-        if e.gui_hidden {
+        if e.gui_hidden || STATE.with_borrow(Option::is_none) {
             return;
         }
         let Some(c) = host.camera() else { return };

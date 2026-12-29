@@ -8,7 +8,7 @@
 
 pub const ID: &str = "waypoints";
 pub const NAME: &str = "Waypoints";
-pub const VERSION: &str = "3.0.0";
+pub const VERSION: &str = "3.0.1";
 pub const DESCRIPTION: &str = "Named waypoints with markers on screen, a death waypoint, B to add one where you stand and /wp to manage them.";
 /// The two files in the mod's folder.
 pub const WAYPOINTS_FILE: &str = "waypoints";
@@ -803,4 +803,45 @@ default\tminecraft:the_nether\tfortress\t-777\t61\t-222\tdark_green\tfalse\n";
         assert_eq!(rows[2], (-2.0, 0.0, 5.0));
         assert_eq!(rows[0].2, 1.0);
     }
+}
+
+// Keep settings and rows in a single atomic write. An empty list is a real save.
+impl Waypoints {
+    pub fn encode(&self) -> Vec<u8> {
+        let (rows, settings) = self.files();
+        format!("WP1\n{settings}\n{rows}").into_bytes()
+    }
+}
+pub fn decode(bytes: &[u8]) -> Result<Waypoints, String> {
+    let (settings, rows) = std::str::from_utf8(bytes)
+        .ok()
+        .and_then(|s| s.strip_prefix("WP1\n"))
+        .and_then(|s| s.split_once("\n\n"))
+        .ok_or("invalid waypoint file")?;
+    if rows.lines().any(|l| Waypoint::parse(l).is_none()) {
+        return Err("invalid waypoint row".into());
+    }
+    Ok(Waypoints::load(Some(rows), Some(settings)))
+}
+pub fn legacy(dir: &std::path::Path) -> Result<Waypoints, String> {
+    let read = |name: &str| match std::fs::read_to_string(dir.join(name)) {
+        Ok(s) => Ok(Some(s)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e.to_string()),
+    };
+    let rows = read(WAYPOINTS_FILE)?;
+    let settings = read(SETTINGS_FILE)?;
+    Ok(Waypoints::load(rows.as_deref(), settings.as_deref()))
+}
+#[test]
+fn reconnect_restores_markers_and_respects_deletions() {
+    let mut w = Waypoints::load(None, None);
+    w.run("group Friends", None);
+    w.put("Home", (-12, 65, 23), "minecraft:overworld", None);
+    let mut joined = decode(&w.encode()).unwrap();
+    assert_eq!(joined.files(), w.files());
+    assert_eq!(joined.markers("minecraft:overworld").count(), 1);
+    joined.run("remove Home", None);
+    assert!(decode(&joined.encode()).unwrap().list.is_empty());
+    assert!(decode(b"WP1\nbroken").is_err());
 }
